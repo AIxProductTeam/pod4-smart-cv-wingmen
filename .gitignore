@@ -1,0 +1,6 @@
+venv/
+.streamlit/secrets.toml
+.env
+test_cvs/
+data/
+__pycache__/
