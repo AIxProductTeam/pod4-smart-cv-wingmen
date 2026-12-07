@@ -17,6 +17,25 @@ MODEL = "gemini-3.5-flash-lite"
 MAX_BULLET_CHARS = 110           # update when Manoraj shares the template rule
 ROLL_NO_PATTERN = r"\b\d{2}[A-Z]{2}\d[A-Z0-9]{4}\b"
 ROLE_PACKS = ["Consulting", "Product", "Marketing", "Finance", "Operations"]
+WEAK_STARTS = (
+    "responsible for", "worked on", "helped", "assisted", "involved in",
+    "participated in", "handled", "tasked with", "duties included", "part of",
+)
+STRONG_VERBS = {
+    "acquired", "adapted", "aligned", "allocated", "analysed", "analyzed",
+    "automated", "achieved", "accelerated", "benchmarked", "built",
+    "collaborated", "conducted", "coordinated", "created", "decreased",
+    "delivered", "designed", "deployed", "developed", "devised", "diagnosed",
+    "directed", "discovered", "doubled", "drove", "enabled", "engineered",
+    "established", "evaluated", "executed", "expanded", "facilitated",
+    "forecasted", "formulated", "founded", "generated", "grew", "identified",
+    "implemented", "improved", "increased", "influenced", "integrated",
+    "introduced", "launched", "led", "managed", "mentored", "migrated",
+    "negotiated", "optimized", "orchestrated", "participated", "pioneered",
+    "presented", "ranked", "reduced", "refactored", "researched", "resolved",
+    "saved", "scaled", "secured", "shipped", "spearheaded", "streamlined",
+    "validated", "won", "organised", "organized",
+}
 
 
 # ---------- Reading the CV ----------
@@ -24,6 +43,20 @@ BULLET_MARKS = "•●▪■◦-–*·\uf0b7\uf0a7\uf076\uf0d8\uf0fc"
 IMPACT_SECTIONS = ["experience", "internship", "project", "responsibility", "position"]
 ALL_SECTIONS = IMPACT_SECTIONS + ["education", "academic", "achievement", "award",
                                   "extra", "curricular", "skill", "certification", "interest"]
+ACTION_VERB_DATE_RANGE_PATTERN = re.compile(
+    r"^(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"\.?\s+['’]?\d{2,4}|\d{1,2}[/-]\d{2,4}|\d{4})"
+    r"\s*(?:[-–—]|to)\s*"
+    r"(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"\.?\s+['’]?\d{2,4}|\d{1,2}[/-]\d{2,4}|\d{4})\b",
+    re.IGNORECASE,
+)
+ACTION_VERB_TITLE_PATTERN = re.compile(
+    r"^(?:project\s+(?:title|name)\b|project\s*[:\-]|title\s*[:\-])",
+    re.IGNORECASE,
+)
 
 
 def redact(cv_text, name=""):
@@ -71,6 +104,8 @@ def section_of(line):
     clean = line.strip(" :|").lower()
     if len(clean) > 40:
         return None
+    if clean == "por":
+        return clean
     return clean if any(name in clean for name in ALL_SECTIONS) else None
 
 
@@ -120,6 +155,23 @@ def check_numbers(bullets):
     no_number = [b for b in bullets if not re.search(r"\d|%|₹", b)]
     score = round(100 * (len(bullets) - len(no_number)) / len(bullets))
     return score, no_number
+
+
+def check_action_verbs(bullets):
+    """Score 0-100: share of bullets starting with a strong action verb. Also returns weak bullets."""
+    if not bullets:
+        return 0, []
+    weak_bullets = []
+    for bullet in bullets:
+        text = re.sub(r"^[^a-z]+", "", bullet.lower())
+        first_word = re.match(r"[a-z]+", text)
+        if (any(text.startswith(phrase) for phrase in WEAK_STARTS) or
+                not first_word or
+                (first_word.group() not in STRONG_VERBS and
+                 not (len(first_word.group()) > 4 and first_word.group().endswith("ed")))):
+            weak_bullets.append(bullet)
+    score = round(100 * (len(bullets) - len(weak_bullets)) / len(bullets))
+    return score, weak_bullets
 
 
 def reviewer_rules(role):
@@ -176,6 +228,22 @@ if cv_file:
     if no_number:
         with st.expander(f"{len(no_number)} experience/project bullets have no number"):
             for b in no_number:
+                st.write("• " + b)
+
+    action_verb_bullets = [
+        b for s, b in items
+        if (any(k in s for k in IMPACT_SECTIONS) or s == "por")
+        and not ACTION_VERB_DATE_RANGE_PATTERN.match(b.strip())
+        and not ACTION_VERB_TITLE_PATTERN.match(b.strip())
+    ]
+    action_verb_score, weak_verb_bullets = check_action_verbs(action_verb_bullets)
+    st.progress(
+        action_verb_score / 100,
+        text=f"Bullets that start with a strong action verb: {action_verb_score}/100",
+    )
+    if weak_verb_bullets:
+        with st.expander(f"{len(weak_verb_bullets)} bullets do not start with a strong action verb"):
+            for b in weak_verb_bullets:
                 st.write("• " + b)
 
     st.subheader("AI feedback")
