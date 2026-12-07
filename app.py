@@ -174,6 +174,37 @@ def check_action_verbs(bullets):
     return score, weak_bullets
 
 
+@st.cache_data(show_spinner=False)
+def extract_jd_keywords(jd_text):
+    """Extract key job skills and keywords with Gemini."""
+    prompt = (
+        "Identify the 10 to 15 most important skills, tools, and keywords a CV should show for this job. "
+        "Return short 1-3 word phrases taken from the job description.\n\n"
+        "Job description:\n" + jd_text
+    )
+    reply = client.models.generate_content(
+        model=MODEL,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            temperature=0,
+            response_mime_type="application/json",
+            response_schema=list[str],
+        ),
+    )
+    return reply.parsed or []
+
+
+def check_jd_keywords(cv_text, keywords):
+    """Score 0-100 for job-description keywords found in the CV; return matched and missing terms."""
+    if not keywords:
+        return 0, [], []
+    cv_lower = cv_text.lower()
+    matched = [keyword for keyword in keywords if keyword.lower() in cv_lower]
+    missing = [keyword for keyword in keywords if keyword.lower() not in cv_lower]
+    score = round(100 * len(matched) / len(keywords))
+    return score, matched, missing
+
+
 def reviewer_rules(role):
         """Fixed rules for the feedback prompt: today's date, no tier labels, grounded tips only."""
         today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d %B %Y")
@@ -196,7 +227,20 @@ Rules:
 cv_file = st.file_uploader("Upload your CV", type=["pdf", "docx"])
 name = st.text_input("Your full name (optional – we hide it before the AI sees your CV)")
 role = st.selectbox("Target role", ROLE_PACKS)
-jd_text = st.text_area("Paste the job description", height=150)
+pasted_jd_text = st.text_area(
+    "Paste the job description",
+    height=150,
+    key="jd_text_input",
+    disabled=bool(st.session_state.get("jd_file_input")),
+    help="Paste a job description or upload a PDF/DOCX below; only one can be active.",
+)
+jd_file = st.file_uploader(
+    "Or upload the job description (PDF or DOCX)",
+    type=["pdf", "docx"],
+    key="jd_file_input",
+    disabled=bool(st.session_state.get("jd_text_input")),
+)
+jd_text = read_cv(jd_file) if jd_file else pasted_jd_text
 
 if cv_file:
     cv_text = read_cv(cv_file)
@@ -245,6 +289,17 @@ if cv_file:
         with st.expander(f"{len(weak_verb_bullets)} bullets do not start with a strong action verb"):
             for b in weak_verb_bullets:
                 st.write("• " + b)
+
+    if jd_text.strip():
+        with st.spinner("Finding the key skills in the job description..."):
+            jd_keywords = extract_jd_keywords(jd_text)
+        keyword_score, matched_keywords, missing_keywords = check_jd_keywords(cv_text, jd_keywords)
+        st.progress(
+            keyword_score / 100,
+            text=f"Job description keywords found in your CV: {keyword_score}/100",
+        )
+        st.write("✅ Found: " + ", ".join(matched_keywords))
+        st.write("❌ Missing: " + ", ".join(missing_keywords))
 
     st.subheader("AI feedback")
     if st.button("Get quick feedback"):
