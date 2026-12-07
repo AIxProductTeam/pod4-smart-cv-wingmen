@@ -15,6 +15,7 @@ st.caption("AIxProduct @VGSoM · Pod 4")
 client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
 MODEL = "gemini-3.5-flash-lite"      
 MAX_BULLET_CHARS = 110           # update when Manoraj shares the template rule
+ROLL_NO_PATTERN = r"\b\d{2}[A-Z]{2}\d[A-Z0-9]{4}\b"
 ROLE_PACKS = ["Consulting", "Product", "Marketing", "Finance", "Operations"]
 
 
@@ -23,6 +24,37 @@ BULLET_MARKS = "•●▪■◦-–*·\uf0b7\uf0a7\uf076\uf0d8\uf0fc"
 IMPACT_SECTIONS = ["experience", "internship", "project", "responsibility", "position"]
 ALL_SECTIONS = IMPACT_SECTIONS + ["education", "academic", "achievement", "award",
                                   "extra", "curricular", "skill", "certification", "interest"]
+
+
+def redact(cv_text, name=""):
+    """Hide personal details from CV text before AI review."""
+    lines = cv_text.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.strip():
+            ending = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else "\r" if line.endswith("\r") else ""
+            lines[index] = "[NAME]" + ending
+            break
+    cv_text = "".join(lines)
+
+    cv_text = re.sub(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "[EMAIL]", cv_text, flags=re.IGNORECASE)
+    cv_text = re.sub(r"(?<!\d)(?:\+91[ -]?)?[6-9]\d{4}[ -]?\d{5}(?!\d)", "[PHONE]", cv_text)
+    cv_text = re.sub(
+        r"\b(?:https?://)?(?:www\.)?(?:linkedin\.com|github\.com)(?:/[^\s<>()\[\]{}]*)?",
+        "[LINK]",
+        cv_text,
+        flags=re.IGNORECASE,
+    )
+    cv_text = re.sub(ROLL_NO_PATTERN, "[ROLL NO]", cv_text)
+
+    if name.strip():
+        name_parts = re.findall(r"[^\W\d_]+", name, flags=re.UNICODE)
+        full_name = r"\s+".join(re.escape(part) for part in name.strip().split())
+        cv_text = re.sub(rf"(?<!\w){full_name}(?!\w)", "[NAME]", cv_text, flags=re.IGNORECASE)
+        for part in name_parts:
+            if len(part) > 2:
+                cv_text = re.sub(rf"(?<!\w){re.escape(part)}(?!\w)", "[NAME]", cv_text, flags=re.IGNORECASE)
+
+    return cv_text
 
 
 def read_cv(file):
@@ -96,6 +128,7 @@ def reviewer_rules(role):
         return f"""You are a placement reviewer at an Indian B-school, reviewing a student's CV for {role} roles.
 
 Rules:
+- Personal details appear as [NAME], [EMAIL] etc. Ignore them.
 - Today's date is {today}. Any date on or before today is in the past. Only flag dates
     that contradict each other inside the CV (overlapping roles, or a month count that
     doesn't match its date range).
@@ -109,11 +142,13 @@ Rules:
 
 # ---------- The page ----------
 cv_file = st.file_uploader("Upload your CV", type=["pdf", "docx"])
+name = st.text_input("Your full name (optional – we hide it before the AI sees your CV)")
 role = st.selectbox("Target role", ROLE_PACKS)
 jd_text = st.text_area("Paste the job description", height=150)
 
 if cv_file:
     cv_text = read_cv(cv_file)
+    safe_text = redact(cv_text, name)
     items = parse_cv(cv_text)
     all_bullets = [b for _, b in items]
     impact_bullets = [b for s, b in items if any(k in s for k in IMPACT_SECTIONS)]
@@ -123,6 +158,9 @@ if cv_file:
     with st.expander(f"See what we read ({len(all_bullets)} bullets, {len(impact_bullets)} in experience/projects)"):
         st.write("Sections found:", sorted({s for s, _ in items}))
         st.text(cv_text)
+
+    with st.expander("🔒 What the AI sees (personal details hidden)"):
+        st.text(safe_text)
 
     st.subheader("Quick checks")
 
@@ -142,7 +180,7 @@ if cv_file:
 
     st.subheader("AI feedback")
     if st.button("Get quick feedback"):
-        prompt = "CV:\n" + cv_text
+        prompt = "CV:\n" + safe_text
         if jd_text:
             prompt += "\n\nTarget job description:\n" + jd_text
         with st.spinner("Reading your CV..."):
