@@ -7,6 +7,7 @@ from services.checks import (
     check_action_verbs,
     check_bullet_length,
     check_jd_keywords,
+    check_no_full_stop,
     check_numbers,
     select_action_verb_bullets,
     ground_keywords,
@@ -80,6 +81,16 @@ if cv_file:
     if weak_verb_bullets:
         with st.expander(f"{len(weak_verb_bullets)} bullets do not start with a strong action verb"):
             for b in weak_verb_bullets:
+                st.write("• " + b)
+
+    punctuation_score, full_stop_bullets = check_no_full_stop(all_bullets)
+    st.progress(
+        punctuation_score / 100,
+        text=f"Bullets without a full stop at the end: {punctuation_score}/100",
+    )
+    if full_stop_bullets:
+        with st.expander(f"{len(full_stop_bullets)} bullets end with a full stop"):
+            for b in full_stop_bullets:
                 st.write("• " + b)
 
     if jd_text.strip():

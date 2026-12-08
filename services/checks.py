@@ -29,11 +29,21 @@ def check_numbers(bullets):
     return score, no_number
 
 
+def check_no_full_stop(bullets):
+    """Score 0-100: share of bullets that do not end with a full stop. Also returns those that do."""
+    if not bullets:
+        return 0, []
+    with_full_stop = [b for b in bullets if b.rstrip().endswith(".")]
+    score = round(100 * (len(bullets) - len(with_full_stop)) / len(bullets))
+    return score, with_full_stop
+
+
 def select_action_verb_bullets(items):
-    """Pick the bullets the action-verb check looks at: impact sections and PoR, skipping date ranges and project titles."""
+    """Pick impact-section bullets except awards/accomplishments, date ranges, and project titles."""
     return [
         b for s, b in items
         if (any(k in s for k in IMPACT_SECTIONS) or s == "por")
+        and not any(k in s for k in ("award", "accomplishment"))
         and not ACTION_VERB_DATE_RANGE_PATTERN.match(b.strip())
         and not ACTION_VERB_TITLE_PATTERN.match(b.strip())
     ]

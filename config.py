@@ -19,8 +19,7 @@ JD_MIN_KEYWORDS = 3     # need at least this many keywords that really appear in
 
 # ---------- Action verbs ----------
 WEAK_STARTS = (
-    "responsible for", "worked on", "helped", "assisted", "involved in",
-    "participated in", "handled", "tasked with", "duties included", "part of",
+    "responsible for", "worked on", "part of", "duties included", "tasked with", "participated in",
 )
 _VERBS_FILE = Path(__file__).parent / "resources" / "power_verbs.txt"
 STRONG_VERBS = {
@@ -31,9 +30,14 @@ STRONG_VERBS = {
 
 # ---------- Reading the CV ----------
 BULLET_MARKS = "•●▪■◦-–*·"
-IMPACT_SECTIONS = ["experience", "internship", "project", "responsibility", "position"]
-ALL_SECTIONS = IMPACT_SECTIONS + ["education", "academic", "achievement", "award",
-                                  "extra", "curricular", "skill", "certification", "interest"]
+ALL_SECTIONS = [
+    "academic qualification", "work experience", "projects", "internship",
+    "positions of responsibility", "awards", "accomplishments",
+]
+IMPACT_SECTIONS = [
+    "work experience", "projects", "internship", "positions of responsibility",
+    "awards", "accomplishments", "por",
+]
 
 ACTION_VERB_DATE_RANGE_PATTERN = re.compile(
     r"^(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
