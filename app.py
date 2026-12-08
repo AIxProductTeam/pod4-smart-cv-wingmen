@@ -1,12 +1,32 @@
+import math
 import re
+import time
+from collections import Counter
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import httpx2
 import streamlit as st
 import pdfplumber
 from docx import Document
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
+from pydantic import BaseModel, Field
+
+
+class Judgement(BaseModel):
+    score: int = Field(ge=1, le=5)
+    reasons: list[str] = Field(
+        min_length=2,
+        max_length=3,
+        description="Short reasons, each quoting a CV bullet.",
+    )
+
+
+class LLMScores(BaseModel):
+    impact_quality: Judgement
+    role_fit: Judgement
 
 st.set_page_config(page_title="Smart CV Wingman", page_icon="📄")
 st.title("Smart CV Wingman")
@@ -14,6 +34,9 @@ st.caption("AIxProduct @VGSoM · Pod 4")
 
 client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
 MODEL = "gemini-3.5-flash-lite"      
+GEMINI_MAX_ATTEMPTS = 3
+GEMINI_RETRY_DELAY_SECONDS = 0.5
+GEMINI_FAILURE_ERRORS = (genai_errors.APIError, httpx2.TransportError, TimeoutError)
 MAX_BULLET_CHARS = 110           # update when Manoraj shares the template rule
 ROLL_NO_PATTERN = r"\b\d{2}[A-Z]{2}\d[A-Z0-9]{4}\b"
 ROLE_PACKS = ["Consulting", "Product", "Marketing", "Finance", "Operations"]
@@ -57,6 +80,78 @@ ACTION_VERB_TITLE_PATTERN = re.compile(
     r"^(?:project\s+(?:title|name)\b|project\s*[:\-]|title\s*[:\-])",
     re.IGNORECASE,
 )
+KEYWORD_STOP_WORDS = frozenset({
+    "a", "about", "across", "an", "and", "are", "as", "at", "be", "been",
+    "being", "but", "by", "can", "candidate", "candidates", "do", "does",
+    "experience", "experiences", "for", "from", "have", "having", "in",
+    "include", "included", "includes", "including", "into", "is", "it",
+    "its", "job", "knowledge", "of", "on", "or", "our", "preferred",
+    "qualification", "qualifications", "required", "requirement", "requirements",
+    "responsibility", "responsibilities", "role", "should", "skill", "skills",
+    "such", "that", "the", "their", "this", "to", "using", "we", "with",
+    "need", "needed", "work", "working", "year", "years", "you", "your",
+})
+
+
+def _generate_content_with_retry(**kwargs):
+    for attempt in range(GEMINI_MAX_ATTEMPTS):
+        try:
+            return client.models.generate_content(**kwargs)
+        except GEMINI_FAILURE_ERRORS as error:
+            retryable = not isinstance(error, genai_errors.APIError) or (
+                error.code in (408, 425, 429) or 500 <= error.code < 600
+            )
+            if not retryable or attempt == GEMINI_MAX_ATTEMPTS - 1:
+                raise
+            time.sleep(GEMINI_RETRY_DELAY_SECONDS * (2 ** attempt))
+    raise RuntimeError("Gemini request ended without a response.")
+
+
+def gemini_error_message(error):
+    if isinstance(error, genai_errors.APIError):
+        if error.code == 429:
+            return "Gemini rate limit or quota reached (HTTP 429). Please try again shortly."
+        if error.code in (401, 403):
+            return f"Gemini authentication failed (HTTP {error.code}). Check the API key and project permissions."
+        if error.code in (408, 425) or 500 <= error.code < 600:
+            return f"Gemini is temporarily unavailable (HTTP {error.code}) after {GEMINI_MAX_ATTEMPTS} attempts. Please try again shortly."
+        return f"Gemini rejected the request (HTTP {error.code}). Please review the request and try again."
+    return f"Could not reach Gemini after {GEMINI_MAX_ATTEMPTS} attempts. Check your connection and try again."
+
+
+def extract_jd_keywords_python(jd_text):
+    """Extract likely job keywords locally using sentence-level TF-IDF."""
+    segments = [segment for segment in re.split(r"[\n.!?;:,]+", jd_text.lower()) if segment.strip()]
+    if not segments:
+        return []
+
+    term_frequency = Counter()
+    document_frequency = Counter()
+    for segment in segments:
+        tokens = re.findall(r"[a-z0-9]+(?:[+#][+#]?|[.-][a-z0-9]+)*", segment)
+        seen_phrases = set()
+        for size in range(1, 4):
+            for start in range(len(tokens) - size + 1):
+                phrase_tokens = tokens[start:start + size]
+                if any(token in KEYWORD_STOP_WORDS for token in phrase_tokens):
+                    continue
+                if not any(any(char.isalpha() for char in token) for token in phrase_tokens):
+                    continue
+                phrase = " ".join(phrase_tokens)
+                term_frequency[phrase] += 1
+                seen_phrases.add(phrase)
+        document_frequency.update(seen_phrases)
+
+    def tf_idf(phrase):
+        term_score = 1 + math.log(term_frequency[phrase])
+        inverse_document_score = math.log(
+            (1 + len(segments)) / (1 + document_frequency[phrase])
+        ) + 1
+        phrase_weight = 1 + 0.15 * (len(phrase.split()) - 1)
+        return term_score * inverse_document_score * phrase_weight
+
+    ranked_phrases = sorted(term_frequency, key=lambda phrase: -tf_idf(phrase))
+    return ranked_phrases[:15]
 
 
 def redact(cv_text, name=""):
@@ -182,7 +277,7 @@ def extract_jd_keywords(jd_text):
         "Return short 1-3 word phrases taken from the job description.\n\n"
         "Job description:\n" + jd_text
     )
-    reply = client.models.generate_content(
+    reply = _generate_content_with_retry(
         model=MODEL,
         contents=prompt,
         config=types.GenerateContentConfig(
@@ -221,6 +316,31 @@ Rules:
     bullet you are talking about.
 - Give exactly 3 tips. For each: the issue, why it matters for {role} roles, and a concrete fix.
 - Never invent numbers or facts. If a metric is missing, write [add metric]."""
+
+
+@st.cache_data(show_spinner=False)
+def llm_score(safe_text, jd_text, role):
+    """Score the redacted CV for impact quality and role fit."""
+    scoring_guide = """
+
+Scoring guide:
+- Impact quality: 1 = mostly duties, few results; 3 = about half the bullets show results; 5 = most bullets show measurable results tied to business outcomes.
+- Role fit: 1 = experience looks unrelated to the role; 3 = relevant but not framed for the role; 5 = clearly framed for this role and level.
+Each reason must be short and quote a CV bullet."""
+    prompt = "CV:\n" + safe_text
+    if jd_text:
+        prompt += "\n\nTarget job description:\n" + jd_text
+    reply = _generate_content_with_retry(
+        model=MODEL,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            system_instruction=reviewer_rules(role) + scoring_guide,
+            temperature=0,
+            response_mime_type="application/json",
+            response_schema=LLMScores,
+        ),
+    )
+    return reply.parsed
 
 
 # ---------- The page ----------
@@ -291,8 +411,15 @@ if cv_file:
                 st.write("• " + b)
 
     if jd_text.strip():
+        keyword_error = None
         with st.spinner("Finding the key skills in the job description..."):
-            jd_keywords = extract_jd_keywords(jd_text)
+            try:
+                jd_keywords = extract_jd_keywords(jd_text)
+            except GEMINI_FAILURE_ERRORS as error:
+                jd_keywords = extract_jd_keywords_python(jd_text)
+                keyword_error = gemini_error_message(error)
+        if keyword_error:
+            st.warning(keyword_error + " Using local Python TF-IDF keyword extraction instead.")
         keyword_score, matched_keywords, missing_keywords = check_jd_keywords(cv_text, jd_keywords)
         st.progress(
             keyword_score / 100,
@@ -301,18 +428,41 @@ if cv_file:
         st.write("✅ Found: " + ", ".join(matched_keywords))
         st.write("❌ Missing: " + ", ".join(missing_keywords))
 
+    st.subheader("AI judgement")
+    try:
+        with st.spinner("Scoring impact and role fit..."):
+            llm_scores = llm_score(safe_text, jd_text, role)
+    except GEMINI_FAILURE_ERRORS as error:
+        st.error("AI judgement could not be completed. " + gemini_error_message(error))
+    else:
+        impact_quality = llm_scores.impact_quality
+        st.progress(impact_quality.score / 5, text=f"Impact quality: {impact_quality.score}/5")
+        with st.expander("Impact quality reasons"):
+            for reason in impact_quality.reasons:
+                st.write("• " + reason)
+
+        role_fit = llm_scores.role_fit
+        st.progress(role_fit.score / 5, text=f"Role fit: {role_fit.score}/5")
+        with st.expander("Role fit reasons"):
+            for reason in role_fit.reasons:
+                st.write("• " + reason)
+
     st.subheader("AI feedback")
     if st.button("Get quick feedback"):
         prompt = "CV:\n" + safe_text
         if jd_text:
             prompt += "\n\nTarget job description:\n" + jd_text
-        with st.spinner("Reading your CV..."):
-            reply = client.models.generate_content(
-                model=MODEL,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=reviewer_rules(role),
-                    temperature=0,
-                ),
-            )
-        st.write(reply.text)
+        try:
+            with st.spinner("Reading your CV..."):
+                reply = _generate_content_with_retry(
+                    model=MODEL,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=reviewer_rules(role),
+                        temperature=0,
+                    ),
+                )
+        except GEMINI_FAILURE_ERRORS as error:
+            st.error("Gemini feedback could not be generated. " + gemini_error_message(error))
+        else:
+            st.write(reply.text)
