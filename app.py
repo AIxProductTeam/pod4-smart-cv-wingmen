@@ -2,7 +2,7 @@
 import streamlit as st
 
 from config import IMPACT_SECTIONS, JD_MIN_KEYWORDS, JD_MIN_WORDS, MAX_BULLET_CHARS, ROLE_PACKS
-from services.ai_scoring import extract_jd_keywords, get_feedback
+from services.ai_scoring import extract_jd_keywords, get_feedback, llm_score
 from services.checks import (
     check_action_verbs,
     check_bullet_length,
@@ -113,6 +113,23 @@ if cv_file:
             if dropped_keywords:
                 st.caption(f"Ignored {len(dropped_keywords)} AI-suggested terms that aren't in the job description: "
                            + ", ".join(dropped_keywords))
+
+    # ---------- AI judgement ----------
+    st.subheader("AI judgement")
+    try:
+        with st.spinner("Scoring your CV..."):
+            scores = llm_score(safe_text, jd_text, role)
+    except Exception:
+        st.warning("The AI judgement is unavailable right now. Your quick checks are still valid.")
+    else:
+        st.progress(scores.impact_quality.score / 5, text=f"Impact quality: {scores.impact_quality.score}/5")
+        with st.expander("Impact quality reasons"):
+            for reason in scores.impact_quality.reasons:
+                st.write(reason)
+        st.progress(scores.role_fit.score / 5, text=f"Role fit: {scores.role_fit.score}/5")
+        with st.expander("Role fit reasons"):
+            for reason in scores.role_fit.reasons:
+                st.write(reason)
 
     # ---------- AI feedback ----------
     st.subheader("AI feedback")
