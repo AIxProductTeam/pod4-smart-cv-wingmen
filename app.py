@@ -1,7 +1,7 @@
 """Smart CV Wingman — the page only. Logic lives in config.py and services/."""
 import streamlit as st
 
-from config import IMPACT_SECTIONS, MAX_BULLET_CHARS, ROLE_PACKS
+from config import IMPACT_SECTIONS, JD_MIN_KEYWORDS, JD_MIN_WORDS, MAX_BULLET_CHARS, ROLE_PACKS
 from services.ai_scoring import extract_jd_keywords, get_feedback
 from services.checks import (
     check_action_verbs,
@@ -9,6 +9,8 @@ from services.checks import (
     check_jd_keywords,
     check_numbers,
     select_action_verb_bullets,
+    ground_keywords,
+    fallback_keywords,
 )
 from services.cv_reader import parse_cv, read_cv
 from services.privacy import redact
@@ -81,19 +83,44 @@ if cv_file:
                 st.write("• " + b)
 
     if jd_text.strip():
-        with st.spinner("Finding the key skills in the job description..."):
-            jd_keywords = extract_jd_keywords(jd_text)
-        keyword_score, matched_keywords, missing_keywords = check_jd_keywords(cv_text, jd_keywords)
-        st.progress(
-            keyword_score / 100,
-            text=f"Job description keywords found in your CV: {keyword_score}/100",
-        )
-        st.write("✅ Found: " + ", ".join(matched_keywords))
-        st.write("❌ Missing: " + ", ".join(missing_keywords))
+        if len(jd_text.split()) < JD_MIN_WORDS:
+            st.info("Paste the full job description (a few lines) to check keyword match.")
+        else:
+            try:
+                with st.spinner("Finding the key skills in the job description..."):
+                    suggested_keywords = extract_jd_keywords(jd_text)
+                keyword_method = "gemini"
+            except Exception:
+                suggested_keywords = fallback_keywords(jd_text)
+                keyword_method = "fallback"
+            jd_keywords, dropped_keywords = ground_keywords(suggested_keywords, jd_text)
+            if len(jd_keywords) < JD_MIN_KEYWORDS:
+                st.info("This job description doesn't list enough specific skills to check. "
+                        "Paste the full JD for a keyword match.")
+            else:
+                keyword_score, matched_keywords, missing_keywords = check_jd_keywords(cv_text, jd_keywords)
+                st.progress(
+                    keyword_score / 100,
+                    text=f"Job description keywords found in your CV: {keyword_score}/100",
+                )
+                if matched_keywords:
+                    st.write("✅ Found: " + ", ".join(matched_keywords))
+                if missing_keywords:
+                    st.write("❌ Missing: " + ", ".join(missing_keywords))
+                if keyword_method == "fallback":
+                    st.caption("Keywords estimated without AI (the AI is busy right now). Try again in a minute for a better match.")
+                
+            if dropped_keywords:
+                st.caption(f"Ignored {len(dropped_keywords)} AI-suggested terms that aren't in the job description: "
+                           + ", ".join(dropped_keywords))
 
     # ---------- AI feedback ----------
     st.subheader("AI feedback")
     if st.button("Get quick feedback"):
-        with st.spinner("Reading your CV..."):
-            feedback = get_feedback(safe_text, jd_text, role)
-        st.write(feedback)
+        try:
+            with st.spinner("Reading your CV..."):
+                feedback = get_feedback(safe_text, jd_text, role)
+            st.write(feedback)
+        except Exception:
+            st.warning("The AI reviewer is busy right now. Your quick checks above are still valid. "
+                       "Please try again in a minute.")

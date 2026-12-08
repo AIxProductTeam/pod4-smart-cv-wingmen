@@ -5,10 +5,17 @@ from pathlib import Path
 # ---------- AI ----------
 MODEL = "gemini-3.5-flash-lite"
 
+GEMINI_RETRY_WAITS = (1, 2, 4)   # seconds to wait before each retry of a busy/server error
+
 # ---------- CV template rules ----------
 MAX_BULLET_CHARS = 110           # update when Manoraj shares the template rule
 ROLL_NO_PATTERN = r"\b\d{2}[A-Z]{2}\d[A-Z0-9]{4}\b"
 ROLE_PACKS = ["Consulting", "Product", "Marketing", "Finance", "Operations"]
+
+
+# ---------- Job description keyword check ----------
+JD_MIN_WORDS = 5        # below this, don't even ask Gemini
+JD_MIN_KEYWORDS = 3     # need at least this many keywords that really appear in the JD to score
 
 # ---------- Action verbs ----------
 WEAK_STARTS = (

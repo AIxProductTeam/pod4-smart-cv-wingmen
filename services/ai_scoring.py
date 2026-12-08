@@ -30,8 +30,10 @@ Rules:
 def extract_jd_keywords(jd_text):
     """Extract key job skills and keywords with Gemini."""
     prompt = (
-        "Identify the 10 to 15 most important skills, tools, and keywords a CV should show for this job. "
-        "Return short 1-3 word phrases taken from the job description.\n\n"
+                "Identify the 10 to 15 most important skills, tools, and keywords a CV should show for this job. "
+        "Return short 1-3 word phrases taken from the job description.\n"
+        "Only include phrases that appear word-for-word in the job description. Do not add skills the "
+        "role usually needs if the text doesn't mention them. If the description lists fewer, return fewer.\n\n"
         "Job description:\n" + jd_text
     )
     reply = generate(
