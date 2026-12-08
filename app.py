@@ -35,7 +35,7 @@ st.caption("AIxProduct @VGSoM · Pod 4")
 client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
 MODEL = "gemini-3.5-flash-lite"      
 GEMINI_MAX_ATTEMPTS = 3
-GEMINI_RETRY_DELAY_SECONDS = 0.5
+GEMINI_RETRY_DELAY_SECONDS = 1
 GEMINI_FAILURE_ERRORS = (genai_errors.APIError, httpx2.TransportError, TimeoutError)
 MAX_BULLET_CHARS = 110           # update when Manoraj shares the template rule
 ROLL_NO_PATTERN = r"\b\d{2}[A-Z]{2}\d[A-Z0-9]{4}\b"
@@ -97,11 +97,8 @@ def _generate_content_with_retry(**kwargs):
     for attempt in range(GEMINI_MAX_ATTEMPTS):
         try:
             return client.models.generate_content(**kwargs)
-        except GEMINI_FAILURE_ERRORS as error:
-            retryable = not isinstance(error, genai_errors.APIError) or (
-                error.code in (408, 425, 429) or 500 <= error.code < 600
-            )
-            if not retryable or attempt == GEMINI_MAX_ATTEMPTS - 1:
+        except genai_errors.APIError as error:
+            if (error.code != 429 and not 500 <= error.code < 600) or attempt == GEMINI_MAX_ATTEMPTS - 1:
                 raise
             time.sleep(GEMINI_RETRY_DELAY_SECONDS * (2 ** attempt))
     raise RuntimeError("Gemini request ended without a response.")
@@ -110,13 +107,13 @@ def _generate_content_with_retry(**kwargs):
 def gemini_error_message(error):
     if isinstance(error, genai_errors.APIError):
         if error.code == 429:
-            return "Gemini rate limit or quota reached (HTTP 429). Please try again shortly."
+            return f"Gemini rate limit or quota reached (HTTP 429) after {GEMINI_MAX_ATTEMPTS} attempts. Please try again shortly."
         if error.code in (401, 403):
             return f"Gemini authentication failed (HTTP {error.code}). Check the API key and project permissions."
-        if error.code in (408, 425) or 500 <= error.code < 600:
+        if 500 <= error.code < 600:
             return f"Gemini is temporarily unavailable (HTTP {error.code}) after {GEMINI_MAX_ATTEMPTS} attempts. Please try again shortly."
         return f"Gemini rejected the request (HTTP {error.code}). Please review the request and try again."
-    return f"Could not reach Gemini after {GEMINI_MAX_ATTEMPTS} attempts. Check your connection and try again."
+    return "Could not connect to Gemini. Check your connection and try again."
 
 
 def extract_jd_keywords_python(jd_text):
@@ -289,10 +286,21 @@ def extract_jd_keywords(jd_text):
     return reply.parsed or []
 
 
+def get_jd_keywords(jd_text):
+    """Return JD keywords, their source, and any Gemini error message."""
+    try:
+        keywords = extract_jd_keywords(jd_text)
+    except GEMINI_FAILURE_ERRORS as error:
+        return extract_jd_keywords_python(jd_text), "fallback", gemini_error_message(error)
+    if not keywords:
+        return extract_jd_keywords_python(jd_text), "fallback", None
+    return keywords, "gemini", None
+
+
 def check_jd_keywords(cv_text, keywords):
     """Score 0-100 for job-description keywords found in the CV; return matched and missing terms."""
     if not keywords:
-        return 0, [], []
+        return None, [], []
     cv_lower = cv_text.lower()
     matched = [keyword for keyword in keywords if keyword.lower() in cv_lower]
     missing = [keyword for keyword in keywords if keyword.lower() not in cv_lower]
@@ -410,23 +418,40 @@ if cv_file:
             for b in weak_verb_bullets:
                 st.write("• " + b)
 
-    if jd_text.strip():
-        keyword_error = None
+    keyword_method = None
+    if len(jd_text.split()) >= 5:
         with st.spinner("Finding the key skills in the job description..."):
-            try:
-                jd_keywords = extract_jd_keywords(jd_text)
-            except GEMINI_FAILURE_ERRORS as error:
-                jd_keywords = extract_jd_keywords_python(jd_text)
-                keyword_error = gemini_error_message(error)
+            jd_keywords, keyword_method, keyword_error = get_jd_keywords(jd_text)
         if keyword_error:
             st.warning(keyword_error + " Using local Python TF-IDF keyword extraction instead.")
-        keyword_score, matched_keywords, missing_keywords = check_jd_keywords(cv_text, jd_keywords)
-        st.progress(
-            keyword_score / 100,
-            text=f"Job description keywords found in your CV: {keyword_score}/100",
-        )
-        st.write("✅ Found: " + ", ".join(matched_keywords))
-        st.write("❌ Missing: " + ", ".join(missing_keywords))
+
+        jd_lower = jd_text.casefold()
+        grounded_keywords = []
+        seen_keywords = set()
+        for keyword in jd_keywords:
+            keyword = keyword.strip()
+            normalized_keyword = keyword.casefold()
+            if normalized_keyword and normalized_keyword in jd_lower and normalized_keyword not in seen_keywords:
+                grounded_keywords.append(keyword)
+                seen_keywords.add(normalized_keyword)
+
+        if not grounded_keywords:
+            st.info("Couldn't pick out keywords from this job description.")
+        elif len(grounded_keywords) < 3:
+            st.info("This job description doesn't list enough specific skills to check. Paste the full JD for a keyword match.")
+        else:
+            keyword_score, matched_keywords, missing_keywords = check_jd_keywords(cv_text, grounded_keywords)
+            if keyword_score is None:
+                st.info("Couldn't pick out keywords from this job description.")
+            else:
+                st.progress(
+                    keyword_score / 100,
+                    text=f"Job description keywords found in your CV: {keyword_score}/100",
+                )
+                st.write("✅ Found: " + ", ".join(matched_keywords))
+                st.write("❌ Missing: " + ", ".join(missing_keywords))
+        if keyword_method == "fallback":
+            st.caption("Keywords estimated without AI (AI unavailable right now)")
 
     st.subheader("AI judgement")
     try:
