@@ -4,6 +4,7 @@ import streamlit as st
 from config import MAX_BULLET_CHARS, ROLE_PACKS, RUBRIC_WEIGHTS
 from services.ai_scoring import get_feedback
 from services.cv_reader import read_cv
+from services.rewriter import check_no_new_facts, pick_weakest, rewrite_bullets
 from services.scoring import score_cv
 
 st.set_page_config(page_title="Smart CV Wingman", page_icon="📄")
@@ -158,3 +159,28 @@ if cv_file:
         except Exception:
             st.warning("The AI reviewer is busy right now. Your quick checks above are still valid. "
                        "Please try again in a minute.")
+
+    st.subheader("Suggested rewrites")
+    if st.button("Suggest rewrites for my 3 weakest bullets"):
+        weakest_bullets = pick_weakest(
+            impact_bullets,
+            scoring["checks"]["numbers"]["flagged"],
+            scoring["checks"]["action_verbs"]["flagged"],
+        )
+        if not weakest_bullets:
+            st.info("No bullets were flagged for rewriting. Your current CV checks look good.")
+        else:
+            try:
+                with st.spinner("Rewriting your weakest bullets..."):
+                    rewrites = rewrite_bullets(weakest_bullets, role, jd_text)
+            except Exception:
+                st.warning("Gemini couldn't suggest rewrites right now. Your CV checks are still available.")
+            else:
+                for item in rewrites.items:
+                    st.markdown("**Before**")
+                    st.write(item.original)
+                    if check_no_new_facts(item.original, item.rewrite):
+                        st.markdown("**After**")
+                        st.write(item.rewrite)
+                    else:
+                        st.warning("Rewrite rejected: it added a number that wasn't in your CV")
