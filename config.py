@@ -11,6 +11,12 @@ GEMINI_RETRY_WAITS = (1, 2, 4)   # seconds to wait before each retry of a busy/s
 MAX_BULLET_CHARS = 110           # update when Manoraj shares the template rule
 ROLL_NO_PATTERN = r"\b\d{2}[A-Z]{2}\d[A-Z0-9]{4}\b"
 ROLE_PACKS = ["Consulting", "Product", "Marketing", "Finance", "Operations"]
+RUBRIC_WEIGHTS = {
+    "Keyword Alignment": 30,
+    "Quantified Impact": 30,
+    "Role-Fit": 20,
+    "Template Compliance": 20,
+}
 
 
 # ---------- Job description keyword check ----------
