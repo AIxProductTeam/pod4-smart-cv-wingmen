@@ -4,8 +4,19 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 from google.genai import types
+from pydantic import BaseModel, Field
 
 from services.gemini_client import generate
+
+
+class Judgement(BaseModel):
+    score: int = Field(ge=1, le=5)
+    reasons: list[str] = Field(min_length=2, max_length=3)
+
+
+class LLMScores(BaseModel):
+    impact_quality: Judgement
+    role_fit: Judgement
 
 
 def reviewer_rules(role):
@@ -24,6 +35,35 @@ Rules:
     bullet you are talking about.
 - Give exactly 3 tips. For each: the issue, why it matters for {role} roles, and a concrete fix.
 - Never invent numbers or facts. If a metric is missing, write [add metric]."""
+
+
+@st.cache_data(show_spinner=False)
+def llm_score(safe_text, jd_text, role):
+    """Score impact quality and role fit from a redacted CV."""
+    scoring_guide = """
+
+Scoring guide:
+- Impact quality: 1 = mostly duties, few results; 3 = about half the bullets show results; 5 = most bullets show measurable results tied to business outcomes.
+- Role fit: 1 = experience looks unrelated to the role; 3 = relevant but not framed for the role; 5 = clearly framed for this role and level.
+- Return the LLMScores JSON only, not feedback tips.
+- For each judgement, give 2-3 short reasons, each quoting an exact CV bullet."""
+    prompt = (
+        "Score the redacted CV for impact quality and role fit. Every reason must quote a CV bullet exactly.\n\n"
+        "Redacted CV:\n" + safe_text + "\n\n"
+        "Target job description:\n" + jd_text
+    )
+    reply = generate(
+        prompt,
+        types.GenerateContentConfig(
+            system_instruction=reviewer_rules(role) + scoring_guide,
+            temperature=0,
+            response_mime_type="application/json",
+            response_schema=LLMScores,
+        ),
+    )
+    if reply.parsed is None:
+        raise ValueError("Gemini returned no parsed scoring result.")
+    return reply.parsed
 
 
 @st.cache_data(show_spinner=False)

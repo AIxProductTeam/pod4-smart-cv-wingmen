@@ -11,6 +11,12 @@ GEMINI_RETRY_WAITS = (1, 2, 4)   # seconds to wait before each retry of a busy/s
 MAX_BULLET_CHARS = 110           # update when Manoraj shares the template rule
 ROLL_NO_PATTERN = r"\b\d{2}[A-Z]{2}\d[A-Z0-9]{4}\b"
 ROLE_PACKS = ["Consulting", "Product", "Marketing", "Finance", "Operations"]
+RUBRIC_WEIGHTS = {
+    "Keyword Alignment": 30,
+    "Quantified Impact": 30,
+    "Role-Fit": 20,
+    "Template Compliance": 20,
+}
 
 
 # ---------- Job description keyword check ----------
@@ -19,8 +25,7 @@ JD_MIN_KEYWORDS = 3     # need at least this many keywords that really appear in
 
 # ---------- Action verbs ----------
 WEAK_STARTS = (
-    "responsible for", "worked on", "helped", "assisted", "involved in",
-    "participated in", "handled", "tasked with", "duties included", "part of",
+    "responsible for", "worked on", "part of", "duties included", "tasked with", "participated in",
 )
 _VERBS_FILE = Path(__file__).parent / "resources" / "power_verbs.txt"
 STRONG_VERBS = {
@@ -31,9 +36,14 @@ STRONG_VERBS = {
 
 # ---------- Reading the CV ----------
 BULLET_MARKS = "•●▪■◦-–*·"
-IMPACT_SECTIONS = ["experience", "internship", "project", "responsibility", "position"]
-ALL_SECTIONS = IMPACT_SECTIONS + ["education", "academic", "achievement", "award",
-                                  "extra", "curricular", "skill", "certification", "interest"]
+ALL_SECTIONS = [
+    "academic qualification", "work experience", "projects", "internship",
+    "positions of responsibility", "awards", "accomplishments",
+]
+IMPACT_SECTIONS = [
+    "work experience", "projects", "internship", "positions of responsibility",
+    "awards", "accomplishments", "por",
+]
 
 ACTION_VERB_DATE_RANGE_PATTERN = re.compile(
     r"^(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
