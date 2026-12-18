@@ -59,3 +59,11 @@ ACTION_VERB_TITLE_PATTERN = re.compile(
     r"^(?:project\s+(?:title|name)\b|project\s*[:\-]|title\s*[:\-])",
     re.IGNORECASE,
 )
+
+# ---------- Career Wingman agent ----------
+AGENT_TARGET_SCORE = 75     # the agent stops as soon as the CV reaches this score
+AGENT_MAX_ROUNDS = 4        # a round = one rewrite_bullets call (rewrite, then re-score)
+AGENT_MIN_GAIN = 2          # a round that adds less than this many points = "no progress", so stop
+AGENT_MAX_TOOL_CALLS = 20   # hard budget on tool calls per run (protects the free Gemini quota)
+AGENT_MAX_QUESTIONS = 2     # most questions the agent may ask the student in one run
+AGENT_PATIENCE = 2          # stop after this many low-gain rounds in a row (one weak round can be noise)
